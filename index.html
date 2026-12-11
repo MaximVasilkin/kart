@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Без костылей! — Игра на квадратных колёсах</title>
+  <link rel="stylesheet" href="assets/game.css">
+  <script defer src="assets/scripts/gsap.min.js"></script>
+  <script defer src="assets/scripts/game.js"></script>
+</head>
+<body>
+<div id="app">
+  <div id="game-viewport">
+    <div id="road-world" class="world road-world">
+      <div id="stage-layer">
+        <div id="horizon" class="horizon"></div>
+        <div id="road" class="road"></div>
+        <div id="road-line" class="road-line"></div>
+
+        <div id="speed-lines" class="speed-lines" aria-hidden="true"></div>
+
+        <div id="road-shadow" class="road-shadow" aria-hidden="true"></div>
+        <div id="hover-glow" class="hover-glow" aria-hidden="true"></div>
+
+        <div id="obstacles-layer"></div>
+        <div id="booster-layer"></div>
+
+        <div id="car-anchor" class="car-anchor">
+          <div id="car-rig" class="car-rig hands-on-wheel">
+            <div id="driver" class="driver">
+              <img id="driver-normal" class="portrait-art driver-grip" src="assets/imported/driver-at-wheel.png" alt="Водитель">
+              <img id="driver-surprise" class="portrait-art driver-surprise" src="assets/imported/7ff54eee-d149-4ffc-8005-ac589763336c.png" alt="Шок">
+            </div>
+
+            <svg class="delorean-kit" viewBox="0 0 660 600" fill="none">
+              <path d="M90 250 L155 185 L220 205 L195 290 Z" fill="#fef08a" stroke="#78350f" stroke-width="6"/>
+              <rect x="25" y="290" width="90" height="44" rx="10" fill="#fde047" stroke="#78350f" stroke-width="6"/>
+              <path d="M25 304 L-25 286 L-20 338 L25 325 Z" fill="#38bdf8" stroke="#0284c7" stroke-width="5"/>
+              <circle cx="515" cy="405" r="24" fill="rgba(34,211,238,0.45)"/>
+              <path d="M515 390 L515 405 M503 414 L515 405 M527 414 L515 405" stroke="#e0f2fe" stroke-width="5" stroke-linecap="round"/>
+            </svg>
+
+            <img id="chassis" class="chassis" src="assets/imported/b0c851bc-142e-45e3-a461-95e982ce38c4.png" alt="Карт">
+            <img id="chassis-front" class="chassis-front" src="assets/imported/b0c851bc-142e-45e3-a461-95e982ce38c4.png" alt="">
+
+            <i id="wheel-rear" class="wheel rear"></i>
+            <i id="wheel-front" class="wheel front"></i>
+
+            <div class="hover-wheel rear">
+              <div class="hover-wheel-jet"></div>
+              <div class="hover-wheel-disc"></div>
+            </div>
+            <div class="hover-wheel front">
+              <div class="hover-wheel-jet"></div>
+              <div class="hover-wheel-disc"></div>
+            </div>
+
+            <img id="engine-panel" class="engine-panel" src="assets/imported/b0c851bc-142e-45e3-a461-95e982ce38c4.png" alt="">
+            <i class="engine-sputter" aria-hidden="true"></i>
+            <i class="engine-sputter" aria-hidden="true"></i>
+            <i class="engine-sputter" aria-hidden="true"></i>
+            <i class="hood-spark" aria-hidden="true"></i>
+            <i class="hood-spark" aria-hidden="true"></i>
+            <i id="wreck-flames" class="wreck-flames" aria-hidden="true"></i>
+          </div>
+        </div>
+
+        <div id="boom-layer" aria-hidden="true">
+          <div class="fire-ring"></div>
+          <div class="fire-core"></div>
+          <div class="sparks" id="boom-sparks"></div>
+          <div class="smoke-field" id="boom-smoke"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="blast-flash" aria-hidden="true"></div>
+
+  <div id="hud">
+    <div class="hud-top">
+      <div class="score-group">
+        <div class="pill">
+          <div>
+            <div class="score-label">Счёт</div>
+            <div id="score-val" class="score-num">0</div>
+          </div>
+        </div>
+        <div class="pill">
+          <div>
+            <div class="score-label">Рекорд</div>
+            <div id="best-val" class="score-num">0</div>
+          </div>
+        </div>
+        <div id="golden-hud" class="golden-hud">
+          <div>
+            <div class="score-label" style="color:#78350f;">Золотые руки • <span id="golden-sec">5.0</span>с</div>
+            <div class="golden-bar-wrap"><div id="golden-bar" class="golden-bar-fill"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <button id="sfx-toggle" class="icon-btn" type="button" title="Звуковые эффекты" aria-pressed="true">Звук</button>
+      </div>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="voice-panel" id="voice-panel">
+        <div class="voice-row">
+          <button id="mic-toggle" class="icon-btn" type="button" aria-pressed="false">Микрофон</button>
+          <span id="voice-status" class="voice-status" role="status">Нажми, чтобы прыгать голосом</span>
+        </div>
+        <div class="meter-wrap" title="Текущая громкость и уровень срабатывания">
+          <div id="meter-fill" class="meter-fill"></div>
+          <div id="meter-threshold" class="meter-threshold-line" style="left: 23%;"></div>
+        </div>
+        <div class="slider-row">
+          <label for="sensitivity-slider">Чувствительность</label>
+          <input id="sensitivity-slider" type="range" min="0" max="100" step="1" value="79" aria-valuetext="79%">
+          <span id="sensitivity-value" aria-hidden="true">79%</span>
+        </div>
+      </div>
+
+      <div class="tap-hint-pill">Пробел / клик / голос</div>
+    </div>
+  </div>
+
+  <dialog id="tutorial-overlay" class="modal-card tutorial-card" aria-labelledby="tutorial-title">
+    <header class="modal-heading">
+      <h1 id="tutorial-title" class="modal-title">Без костылей!</h1>
+      <p>Перепрыгивай костыли на дороге.</p>
+    </header>
+
+    <div class="control-preview" aria-hidden="true">
+      <div class="preview-road"></div>
+      <div class="preview-track">
+        <div class="preview-kart">
+          <div class="car-rig preview-rig hands-on-wheel">
+            <img class="chassis" src="assets/imported/b0c851bc-142e-45e3-a461-95e982ce38c4.png" alt="">
+            <div class="driver">
+              <img class="portrait-art driver-grip" src="assets/imported/driver-at-wheel.png" alt="">
+            </div>
+            <img class="chassis-front" src="assets/imported/b0c851bc-142e-45e3-a461-95e982ce38c4.png" alt="">
+            <i class="wheel rear"></i>
+            <i class="wheel front"></i>
+          </div>
+        </div>
+        <div id="preview-obstacle" class="preview-obstacle"></div>
+      </div>
+    </div>
+
+    <ul class="control-examples" aria-label="Способы управления">
+      <li class="control-example">
+        <svg class="control-icon" viewBox="0 0 40 36" fill="none" aria-hidden="true">
+          <rect x="12" y="4" width="16" height="26" rx="8"/>
+          <path class="mouse-button" d="M20 5v10h-7v-3a7 7 0 0 1 7-7Z"/>
+          <path d="M20 5v10m-7 0h14"/>
+          <path class="mouse-rays" d="m7 4 2 3M5 11h3M30 7l2-3"/>
+        </svg>
+        <strong>Мышь</strong>
+        <span>Кликни по игре</span>
+      </li>
+      <li class="control-example">
+        <svg class="control-icon" viewBox="0 0 40 36" fill="none" aria-hidden="true">
+          <circle class="tap-ripple" cx="17" cy="9" r="7"/>
+          <path class="tap-finger" d="M17 23V10a2.5 2.5 0 0 1 5 0v8l2.4-1a2.8 2.8 0 0 1 2.1 0l4 1.7a3 3 0 0 1 1.8 3.2l-1.6 8.2H18.5L12 23a2.4 2.4 0 0 1 3.5-3.1L17 21"/>
+        </svg>
+        <strong>Экран</strong>
+        <span>Коснись игры</span>
+      </li>
+      <li class="control-example">
+        <svg class="control-icon" viewBox="0 0 40 36" fill="none" aria-hidden="true">
+          <rect x="12" y="4" width="12" height="18" rx="6"/>
+          <path d="M8 16v2a10 10 0 0 0 20 0v-2m-10 12v4m-5 0h10"/>
+          <path class="voice-waves" d="M29 9a5 5 0 0 1 0 7m4-10a9 9 0 0 1 0 13"/>
+        </svg>
+        <strong>Микрофон</strong>
+        <span>Подай голос</span>
+      </li>
+    </ul>
+
+    <p class="tutorial-tip">На клавиатуре жми <kbd>Пробел</kbd>. Бонус «Золотые руки» даёт 5 секунд полёта.</p>
+
+    <div class="tutorial-actions">
+      <button id="tut-mic-btn" class="modal-button secondary-button" type="button" aria-pressed="false">Включить микрофон</button>
+      <button id="start-btn" class="modal-button primary-button" type="button" autofocus>Поехали</button>
+    </div>
+    <p id="tutorial-voice-status" class="tutorial-status" role="status"></p>
+  </dialog>
+
+  <dialog id="gameover-overlay" class="modal-card results-card" aria-labelledby="results-title">
+    <header class="results-header">
+      <h2 id="results-title" class="modal-title">Заезд окончен</h2>
+      <dl class="result-stats">
+        <div>
+          <dt>Счёт</dt>
+          <dd id="end-score">0</dd>
+        </div>
+        <div>
+          <dt>Рекорд</dt>
+          <dd id="end-best">0</dd>
+        </div>
+      </dl>
+    </header>
+
+    <section class="contacts" aria-labelledby="contacts-title">
+      <img id="engineer-photo" class="engineer-photo" src="assets/imported/engineer.png" alt="Макс в мастерской">
+      <div class="contacts-heading">
+        <h3 id="contacts-title">Напиши Максу</h3>
+        <p>Нужно что-то создать? Без костылей дела идут лучше.</p>
+      </div>
+      <ul class="contact-list">
+        <li>
+          <a href="https://t.me/mxvasilkin" target="_blank" rel="noopener noreferrer">
+            <strong>Telegram</strong><span>@mxvasilkin</span>
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 12l8-8M5 4h7v7"/></svg>
+          </a>
+        </li>
+        <li>
+          <a href="https://instagram.com/maximind64" target="_blank" rel="noopener noreferrer">
+            <strong>Instagram</strong><span>@maximind64</span>
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 12l8-8M5 4h7v7"/></svg>
+          </a>
+        </li>
+        <li>
+          <a href="https://vk.com/mxvasilkin" target="_blank" rel="noopener noreferrer">
+            <strong>ВКонтакте</strong><span>mxvasilkin</span>
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 12l8-8M5 4h7v7"/></svg>
+          </a>
+        </li>
+      </ul>
+    </section>
+
+    <button id="bonus-replay-btn" class="modal-button primary-button" type="button" autofocus>Переиграть с бонусом</button>
+  </dialog>
+</div>
+
+</body>
+</html>
