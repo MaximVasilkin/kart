@@ -1,5 +1,11 @@
-(() => {
+(async () => {
   'use strict';
+
+  const performanceMode = new URLSearchParams(location.search).get('perf');
+  if (performanceMode === '1' || performanceMode === 'fixed') {
+    await import('./performance-report.js?v=mobile-v1').catch(() => {});
+  }
+  const report = window.performanceReport;
 
   const svgToUri = (svg) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.trim());
 
@@ -86,17 +92,19 @@
       if (imgEl.classList.contains('driver-grip')) {
         imgEl.closest('.car-rig').classList.remove('hands-on-wheel');
       }
+      imgEl.removeAttribute('srcset');
       imgEl.src = fallbackUri;
     }
 
     imgEl.addEventListener('error', showFallback);
-    if (imgEl.complete && !imgEl.naturalWidth) showFallback();
+    if (imgEl.hasAttribute('src') && imgEl.complete && !imgEl.naturalWidth) showFallback();
   }
 
   document.querySelectorAll('.driver-grip').forEach(img => setupFallback(img, FALLBACK_DRIVER_HAPPY));
   document.querySelectorAll('.chassis, .chassis-front, .engine-panel').forEach(img => setupFallback(img, FALLBACK_CHASSIS));
   setupFallback(document.getElementById('driver-surprise'), FALLBACK_DRIVER_SURPRISE);
-  setupFallback(document.getElementById('engineer-photo'), FALLBACK_ENGINEER);
+  const engineerPhotoEl = document.getElementById('engineer-photo');
+  setupFallback(engineerPhotoEl, FALLBACK_ENGINEER);
 
   function createCrutchSVG(variant) {
     if (variant === 0) {
@@ -160,6 +168,7 @@
     speedLines.push({
       el: line,
       x: Math.random() * 1400,
+      previousX: 0,
       yRatio: 0.25 + (i / 14) * 0.55,
       speedMult: 1.15 + (i % 3) * 0.25,
       w
@@ -187,7 +196,7 @@
   }
 
   const sfx = {
-    enabled: true,
+    enabled: !report?.soundOff,
     sounds: {
       jump: new Audio('assets/sounds/jump.wav'),
       clunk: new Audio('assets/sounds/clunk.wav'),
@@ -323,8 +332,12 @@
   const stageLayer = document.getElementById('stage-layer');
   const roadWorldEl = document.getElementById('road-world');
   const horizonEl = document.getElementById('horizon');
+  const horizonStripEl = document.getElementById('horizon-strip');
   const roadEl = document.getElementById('road');
   const roadLineEl = document.getElementById('road-line');
+  const roadLineStripEl = document.getElementById('road-line-strip');
+  const horizonPeriod = parseFloat(getComputedStyle(horizonEl).getPropertyValue('--repeat-width'));
+  const roadLinePeriod = parseFloat(getComputedStyle(roadLineEl).getPropertyValue('--repeat-width'));
   const roadShadowEl = document.getElementById('road-shadow');
   const hoverGlowEl = document.getElementById('hover-glow');
   const obstaclesLayer = document.getElementById('obstacles-layer');
@@ -332,6 +345,7 @@
 
   const carAnchorEl = document.getElementById('car-anchor');
   const carRigEl = document.getElementById('car-rig');
+  const carBodyEl = document.getElementById('car-body');
   const driverEl = document.getElementById('driver');
   const driverNormalEl = document.getElementById('driver-normal');
   const driverSurpriseEl = document.getElementById('driver-surprise');
@@ -343,6 +357,15 @@
   const wreckFlamesEl = document.getElementById('wreck-flames');
   const boomLayerEl = document.getElementById('boom-layer');
   const blastFlashEl = document.getElementById('blast-flash');
+
+  function prepareBodySprite() {
+    carBodyEl.decode()
+      .then(() => carRigEl.classList.add('body-sprite-ready'))
+      .catch(() => carRigEl.classList.remove('body-sprite-ready'));
+  }
+  carBodyEl.addEventListener('load', prepareBodySprite);
+  carBodyEl.addEventListener('error', () => carRigEl.classList.remove('body-sprite-ready'));
+  if (carBodyEl.complete && carBodyEl.naturalWidth) prepareBodySprite();
 
   const scoreValEl = document.getElementById('score-val');
   const bestValEl = document.getElementById('best-val');
@@ -404,10 +427,15 @@
     if (mic.active || mic.pending) mic.stop();
   });
 
-  sfxToggleBtn.addEventListener('click', () => {
-    sfx.enabled = !sfx.enabled;
+  function updateSoundButton() {
     sfxToggleBtn.setAttribute('aria-pressed', String(sfx.enabled));
     sfxToggleBtn.textContent = sfx.enabled ? 'Звук' : 'Без звука';
+  }
+  if (!sfx.enabled) updateSoundButton();
+
+  sfxToggleBtn.addEventListener('click', () => {
+    sfx.enabled = !sfx.enabled;
+    updateSoundButton();
     if (!sfx.enabled) Object.values(sfx.sounds).forEach(sound => sound.pause());
   });
 
@@ -450,14 +478,13 @@
     roadEl.style.height = (logicalH - groundY + 20) + 'px';
     roadLineEl.style.top = (groundY + 42) + 'px';
     horizonEl.style.top = (groundY - 196) + 'px';
+    hoverGlowEl.style.transform = `translate3d(${carX - 8}px, ${groundY - 18}px, 0)`;
 
     speedLines.forEach(sl => {
       sl.el.style.top = (groundY - 290 + sl.yRatio * 340) + 'px';
     });
+    prepareCrutches();
   }
-
-  new ResizeObserver(resizeStage).observe(gameViewport);
-  resizeStage();
 
   const STATE = {
     TUTORIAL: 'tutorial',
@@ -468,6 +495,8 @@
 
   let gameState = STATE.TUTORIAL;
   let score = 0;
+  let shownScore = 0;
+  let shownGoldenTenths = null;
   let bestScore = Math.max(0, Math.trunc(readNumber('sqw_best_score', 0)));
   bestValEl.textContent = bestScore;
 
@@ -477,25 +506,39 @@
     isGrounded: true,
     jumpCooldown: 0,
     wheelAngle: 0,
+    bump: 0,
+    pitch: 0,
+    poseStartBump: 0,
+    poseStartPitch: 0,
+    poseBlend: 1,
     lastClunkQuad: 0,
     goldenMode: false,
-    goldenTimer: 0,
+    goldenTicks: 0,
     postFlightGrace: 0
   };
 
-  let baseSpeed = 490;
-  let currentSpeed = baseSpeed;
-  let horizonOffset = 0;
-  let roadLineOffset = 0;
-  let spawnTimer = 1.0;
+  const previousPose = { yOffset: 0, bump: 0, pitch: 0, wheelAngle: 0 };
+  const BASE_SPEED = 490;
+  const MIN_SPAWN_TIME = 0.82;
+  const STEP = 1 / 60;
+  const MAX_STEPS = 3;
+  const GOLDEN_TICKS = 5 / STEP;
+  let currentSpeed = BASE_SPEED;
+  let distance = 0;
+  let previousDistance = 0;
+  let spawnTimer = 1.15;
   let boosterCheckTimer = 0;
-  let obstacles = [];
+  let runTime = 0;
+  let accumulator = 0;
+  let lastTime = null;
+  const obstacles = [];
   let boosterItem = null;
   let crashTimeline = null;
 
   const GRAVITY = 2850;
   const JUMP_VELOCITY = -1040;
   const HOVER_HEIGHT = -165;
+  const POSE_BLEND_TIME = 0.075;
 
   function resetKartVisuals() {
     if (crashTimeline) {
@@ -503,7 +546,7 @@
       crashTimeline = null;
     }
 
-    if (window.gsap) {
+    if (window.gsap && gameState === STATE.GAMEOVER) {
       gsap.set([
         carRigEl, driverEl, driverNormalEl, driverSurpriseEl,
         chassisEl, chassisFrontEl, enginePanelEl, wheelRearEl, wheelFrontEl,
@@ -512,6 +555,7 @@
       gsap.set('#boom-layer .fire-core, #boom-layer .fire-ring, #boom-layer .spark, #boom-layer .smoke', { clearProps: 'all' });
     }
 
+    carRigEl.classList.remove('is-crashing');
     driverNormalEl.style.opacity = '1';
     driverSurpriseEl.style.opacity = '0';
     chassisFrontEl.style.opacity = '1';
@@ -525,12 +569,19 @@
   }
 
   function clearEntities() {
-    obstacles.forEach(o => o.el.remove());
-    obstacles = [];
+    for (const obstacle of obstacles) parkCrutch(obstacle);
+    obstacles.length = 0;
     if (boosterItem) {
-      boosterItem.el.remove();
+      boosterEl.hidden = true;
       boosterItem = null;
     }
+  }
+
+  function snapshotPose() {
+    previousPose.yOffset = player.yOffset;
+    previousPose.bump = player.bump;
+    previousPose.pitch = player.pitch;
+    previousPose.wheelAngle = player.wheelAngle;
   }
 
   function startRun({ withBonus = false } = {}) {
@@ -541,16 +592,23 @@
     gameoverOverlay.close();
 
     score = 0;
-    scoreValEl.textContent = '0';
-    currentSpeed = baseSpeed;
+    updateScore();
+    currentSpeed = BASE_SPEED;
     spawnTimer = 1.15;
     boosterCheckTimer = 0;
+    previousDistance = distance;
+    for (const line of speedLines) line.previousX = line.x;
+    runTime = 0;
+    accumulator = 0;
+    lastTime = performance.now();
 
     player.yOffset = withBonus ? HOVER_HEIGHT : 0;
     player.vy = 0;
     player.isGrounded = !withBonus;
     player.jumpCooldown = 0;
     player.wheelAngle = 0;
+    player.bump = 0;
+    player.pitch = 0;
     player.lastClunkQuad = 0;
     player.postFlightGrace = 0;
 
@@ -561,13 +619,23 @@
     }
 
     gameState = STATE.PLAYING;
+    snapshotPose();
+    renderRun(0);
+    report?.start();
+  }
+
+  function blendKartPose() {
+    player.poseStartPitch = player.pitch;
+    player.poseStartBump = player.bump;
+    player.poseBlend = 0;
   }
 
   function activateGoldenMode() {
     player.goldenMode = true;
-    player.goldenTimer = 5.0;
+    player.goldenTicks = GOLDEN_TICKS;
     player.isGrounded = false;
     player.vy = 0;
+    blendKartPose();
     carRigEl.classList.add('is-golden');
     roadWorldEl.classList.add('golden-sky');
     goldenHudEl.classList.add('active');
@@ -577,83 +645,107 @@
 
   function deactivateGoldenMode() {
     player.goldenMode = false;
-    player.goldenTimer = 0;
+    player.goldenTicks = 0;
     player.postFlightGrace = 0.75;
+    blendKartPose();
     carRigEl.classList.remove('is-golden');
     roadWorldEl.classList.remove('golden-sky');
     goldenHudEl.classList.remove('active');
     hoverGlowEl.classList.remove('active');
   }
 
-  function jump() {
+  function jump(input) {
     if (gameState !== STATE.PLAYING) return;
     if (player.goldenMode) return;
     if (player.isGrounded && player.jumpCooldown <= 0) {
       player.vy = JUMP_VELOCITY;
       player.isGrounded = false;
       player.jumpCooldown = 0.24;
+      blendKartPose();
+      report?.accept(input);
       sfx.play('jump');
+    }
+  }
+
+  const crutchVariants = [
+    { below: 0.42, w: 66, h: 102 },
+    { below: 0.78, w: 72, h: 118 },
+    { below: 1, w: 96, h: 108 }
+  ].map((variant, index) => {
+    const template = document.createElement('div');
+    template.className = 'crutch-entity';
+    template.hidden = true;
+    template.style.width = variant.w + 'px';
+    template.style.height = variant.h + 'px';
+    template.innerHTML = createCrutchSVG(index);
+    return { ...variant, template, pool: [] };
+  });
+
+  function addCrutchToPool(variant) {
+    const el = variant.template.cloneNode(true);
+    obstaclesLayer.append(el);
+    const obstacle = { el, w: variant.w, h: variant.h, x: 0, previousX: 0, tilt: 0 };
+    variant.pool.push(obstacle);
+    return obstacle;
+  }
+
+  function prepareCrutches() {
+    // At maximum density, consecutive crutches are at least this far apart.
+    const spacing = BASE_SPEED * MIN_SPAWN_TIME;
+    const count = Math.ceil((logicalW + 80 + 160) / spacing) + 1;
+    for (const variant of crutchVariants) {
+      while (variant.pool.length < count) addCrutchToPool(variant);
     }
   }
 
   function spawnCrutch() {
     const roll = Math.random();
-    let variant = 0;
-    let w = 68;
-    let h = 104;
-
-    if (roll < 0.42) {
-      variant = 0; w = 66; h = 102;
-    } else if (roll < 0.78) {
-      variant = 1; w = 72; h = 118;
-    } else {
-      variant = 2; w = 96; h = 108;
-    }
-
-    const el = document.createElement('div');
-    el.className = 'crutch-entity';
-    el.style.width = w + 'px';
-    el.style.height = h + 'px';
-    el.innerHTML = createCrutchSVG(variant);
-    obstaclesLayer.appendChild(el);
-
-    obstacles.push({
-      el,
-      x: logicalW + 80,
-      y: groundY - h + 6,
-      w,
-      h,
-      tilt: (Math.random() - 0.5) * 8
-    });
+    const variant = crutchVariants.find(({ below }) => roll < below);
+    const obstacle = variant.pool.find(({ el }) => el.hidden) ?? addCrutchToPool(variant);
+    obstacle.x = obstacle.previousX = logicalW + 80;
+    obstacle.tilt = (Math.random() - 0.5) * 8;
+    obstacle.el.hidden = false;
+    obstacles.push(obstacle);
+    report?.crutch();
   }
+
+  function parkCrutch(obstacle) {
+    // Keep the prepared layer offscreen until the next spawn.
+    obstacle.el.hidden = true;
+    obstacle.el.style.removeProperty('transform');
+  }
+
+  const boosterEl = document.createElement('div');
+  boosterEl.hidden = true;
+  boosterEl.className = 'booster-entity';
+  boosterEl.innerHTML = `
+    <div class="booster-orb">${createBoosterSVG()}</div>
+    <div class="booster-tag">ЗОЛОТЫЕ РУКИ</div>
+  `;
+  boosterLayer.append(boosterEl);
 
   function spawnGoldenBooster() {
     if (boosterItem) return;
-    const el = document.createElement('div');
-    el.className = 'booster-entity';
-    el.innerHTML = `
-      <div class="booster-orb">${createBoosterSVG()}</div>
-      <div class="booster-tag">ЗОЛОТЫЕ РУКИ</div>
-    `;
-    boosterLayer.appendChild(el);
-
-    boosterItem = {
-      el,
-      x: logicalW + 90,
-      y: groundY - 245,
-      w: 112,
-      h: 112
-    };
+    const x = logicalW + 90;
+    boosterItem = { x, previousX: x, size: 112 };
+    boosterEl.hidden = false;
   }
 
   function showGameover() {
     gameState = STATE.GAMEOVER;
+    if (!engineerPhotoEl.hasAttribute('src')) {
+      engineerPhotoEl.srcset = engineerPhotoEl.dataset.srcset;
+      engineerPhotoEl.src = engineerPhotoEl.dataset.src;
+    }
+    report?.finish(gameoverOverlay);
     gameoverOverlay.showModal();
+    if (report) gameoverOverlay.scrollTop = 0;
   }
 
   function triggerCrash() {
     gameState = STATE.CRASHING;
     deactivateGoldenMode();
+    carRigEl.classList.add('is-crashing');
     sfx.play('boom');
     chassisEl.style.clipPath = 'none';
 
@@ -757,13 +849,13 @@
       if (gameState === STATE.TUTORIAL) {
         startRun();
       } else if (gameState === STATE.PLAYING) {
-        jump();
+        jump('keyboard');
       }
     }
   });
 
   gameViewport.addEventListener('pointerdown', (e) => {
-    if (e.isPrimary && e.button === 0) jump();
+    if (e.isPrimary && e.button === 0) jump(e.pointerType === 'touch' ? 'tap' : 'click');
   });
 
   startBtn.addEventListener('click', () => startRun());
@@ -772,196 +864,259 @@
   for (const dialog of [tutorialOverlay, gameoverOverlay]) {
     dialog.addEventListener('cancel', (event) => event.preventDefault());
   }
-  document.getElementById('preview-obstacle').innerHTML = createCrutchSVG(1);
-  tutorialOverlay.showModal();
+  document.getElementById('preview-obstacle').append(crutchVariants[1].template.firstElementChild.cloneNode(true));
 
-  let lastTime = performance.now();
+  const lerp = (from, to, alpha) => from + (to - from) * alpha;
+
+  function updateScore() {
+    const wholeScore = Math.floor(score);
+    if (wholeScore === shownScore) return;
+    shownScore = wholeScore;
+    scoreValEl.textContent = wholeScore;
+  }
+
+  function stepKart() {
+    snapshotPose();
+    let bump = 0;
+    let pitch;
+
+    if (player.goldenMode) {
+      const targetY = HOVER_HEIGHT + Math.sin(runTime * 8) * 10;
+      player.yOffset = lerp(player.yOffset, targetY, STEP * 8);
+      pitch = Math.sin(runTime * 6) * 1.4 - 2;
+    } else {
+      if (!player.isGrounded) {
+        player.vy += GRAVITY * STEP;
+        player.yOffset += player.vy * STEP;
+        if (player.yOffset >= 0) {
+          player.yOffset = 0;
+          player.vy = 0;
+          player.isGrounded = true;
+          blendKartPose();
+          report?.land();
+          sfx.play('clunk');
+        }
+      }
+
+      const angularSpeed = (currentSpeed / 53) * (180 / Math.PI) * 0.85;
+      player.wheelAngle += angularSpeed * STEP;
+
+      if (player.isGrounded) {
+        const rearRad = player.wheelAngle * Math.PI / 180;
+        const frontRad = (player.wheelAngle + 22) * Math.PI / 180;
+        const rearLift = Math.abs(Math.cos(rearRad)) + Math.abs(Math.sin(rearRad)) - 1;
+        const frontLift = Math.abs(Math.cos(frontRad)) + Math.abs(Math.sin(frontRad)) - 1;
+        bump = (rearLift + frontLift) * 15.5;
+        pitch = (rearLift - frontLift) * 11 + Math.sin(rearRad * 2) * 1.8;
+
+        const quad = Math.floor(player.wheelAngle / 90);
+        if (quad !== player.lastClunkQuad) {
+          player.lastClunkQuad = quad;
+          if (Math.random() < 0.35) sfx.play('clunk');
+        }
+      } else {
+        pitch = Math.max(-14, Math.min(14, player.vy * 0.012));
+      }
+    }
+
+    player.poseBlend = Math.min(1, player.poseBlend + STEP / POSE_BLEND_TIME);
+    const t = player.poseBlend;
+    const ease = t * t * (3 - 2 * t);
+    player.bump = lerp(player.poseStartBump, bump, ease);
+    player.pitch = lerp(player.poseStartPitch, pitch, ease);
+  }
+
+  function stepRun() {
+    runTime += STEP;
+    currentSpeed = Math.min(1180, BASE_SPEED + score * 0.42);
+    score += STEP * (currentSpeed / 42);
+    const travel = currentSpeed * STEP;
+    previousDistance = distance;
+    distance += travel;
+
+    if (player.jumpCooldown > 0) player.jumpCooldown -= STEP;
+    if (player.postFlightGrace > 0) player.postFlightGrace -= STEP;
+
+    for (const line of speedLines) {
+      line.previousX = line.x;
+      line.x -= travel * line.speedMult;
+      if (line.x < -line.w - 60) {
+        line.x = line.previousX = logicalW + Math.random() * 240;
+      }
+    }
+
+    if (player.goldenMode) {
+      player.goldenTicks--;
+      if (player.goldenTicks === 0) deactivateGoldenMode();
+    } else {
+      boosterCheckTimer += STEP;
+      if (boosterCheckTimer >= 10) {
+        boosterCheckTimer = 0;
+        if (Math.random() < 0.33) spawnGoldenBooster();
+      }
+    }
+
+    stepKart();
+    spawnTimer -= STEP;
+    if (spawnTimer <= 0) {
+      spawnCrutch();
+      spawnTimer = (MIN_SPAWN_TIME + Math.random() * 1.15) * Math.max(0.54, BASE_SPEED / currentSpeed);
+    }
+
+    const carLeft = carX + CAR_W * 0.14;
+    const carRight = carX + CAR_W * 0.84;
+    const carTop = groundY - CAR_H * 0.62 + player.yOffset;
+    const carBottom = groundY - 8 + player.yOffset;
+
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      const obstacle = obstacles[i];
+      obstacle.previousX = obstacle.x;
+      obstacle.x -= travel;
+
+      if (obstacle.x < -160) {
+        parkCrutch(obstacle);
+        obstacles.splice(i, 1);
+        continue;
+      }
+
+      if (!player.goldenMode && player.postFlightGrace <= 0) {
+        const obsY = groundY - obstacle.h + 6;
+        const obsLeft = obstacle.x + obstacle.w * 0.22;
+        const obsRight = obstacle.x + obstacle.w * 0.78;
+        const obsTop = obsY + obstacle.h * 0.16;
+        const obsBottom = obsY + obstacle.h * 0.94;
+
+        if (carRight > obsLeft && carLeft < obsRight && carBottom > obsTop && carTop < obsBottom) return true;
+      }
+    }
+
+    if (boosterItem) {
+      boosterItem.previousX = boosterItem.x;
+      boosterItem.x -= travel;
+      const bLeft = boosterItem.x + 12;
+      const bRight = boosterItem.x + boosterItem.size - 12;
+      const bTop = groundY - 245 + 10;
+      const bBottom = groundY - 245 + boosterItem.size - 10;
+
+      const pickedUp = carRight > bLeft && carLeft < bRight && carBottom > bTop && carTop < bBottom;
+      if (pickedUp || boosterItem.x < -160) {
+        boosterEl.hidden = true;
+        boosterItem = null;
+        if (pickedUp) activateGoldenMode();
+      }
+    }
+    return false;
+  }
+
+  function renderKart(yOffset, bump, pitch, wheelAngle, frontWheelOffset) {
+    wheelRearEl.style.transform = `rotate(${wheelAngle.toFixed(1)}deg)`;
+    wheelFrontEl.style.transform = `rotate(${(wheelAngle + frontWheelOffset).toFixed(1)}deg)`;
+    carRigEl.style.transform = `rotate(${report?.fixedPitch ? 3 : pitch.toFixed(2)}deg)`;
+    carAnchorEl.style.transform = `translate3d(${carX}px, ${(groundY - CAR_H + yOffset - bump).toFixed(2)}px, 0) scale(${CAR_SCALE})`;
+
+    const heightRatio = Math.max(0.35, 1 + yOffset / 340);
+    roadShadowEl.style.transform = `translate3d(${carX + 6}px, ${groundY - 12}px, 0) scale(${heightRatio.toFixed(2)})`;
+    roadShadowEl.style.opacity = (0.9 * heightRatio).toFixed(2);
+  }
+
+  function renderRun(alpha) {
+    updateScore();
+    // Interpolate the distance before wrapping it so the two ends of each pattern meet.
+    const roadDistance = lerp(previousDistance, distance, alpha);
+    horizonStripEl.style.transform = `translate3d(${-(roadDistance * 0.14 % horizonPeriod)}px, 0, 0)`;
+    roadLineStripEl.style.transform = `translate3d(${-(roadDistance % roadLinePeriod)}px, 0, 0)`;
+    for (const line of speedLines) {
+      line.el.style.transform = `translate3d(${lerp(line.previousX, line.x, alpha)}px, 0, 0)`;
+    }
+
+    const takingOff = previousPose.yOffset === 0 && player.yOffset < 0 && player.vy < 0;
+    // Sample part of the first step even when the frame lands on a simulation tick.
+    const poseAlpha = takingOff ? lerp(0.125, 1, alpha) : alpha;
+    const yOffset = lerp(previousPose.yOffset, player.yOffset, poseAlpha);
+    renderKart(
+      yOffset,
+      lerp(previousPose.bump, player.bump, poseAlpha),
+      lerp(previousPose.pitch, player.pitch, poseAlpha),
+      lerp(previousPose.wheelAngle, player.wheelAngle, alpha),
+      22
+    );
+    if (yOffset <= -0.01) report?.move();
+
+    for (const obstacle of obstacles) {
+      const x = lerp(obstacle.previousX, obstacle.x, alpha);
+      const y = groundY - obstacle.h + 6;
+      obstacle.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) rotate(${obstacle.tilt.toFixed(1)}deg)`;
+    }
+    if (boosterItem) {
+      const x = lerp(boosterItem.previousX, boosterItem.x, alpha);
+      boosterEl.style.transform = `translate3d(${x.toFixed(1)}px, ${groundY - 245}px, 0)`;
+    }
+    if (player.goldenMode) {
+      const tenths = Math.round(player.goldenTicks * STEP * 10);
+      if (tenths !== shownGoldenTenths) {
+        shownGoldenTenths = tenths;
+        goldenSecEl.textContent = (tenths / 10).toFixed(1);
+      }
+      goldenBarEl.style.transform = `scaleX(${player.goldenTicks / GOLDEN_TICKS})`;
+    }
+  }
+
   let idleTime = 0;
+  let nextMeterUpdate = 0;
+  let meterLevel = 0;
+  let meterTriggered = false;
+
+  function sampleVoice(now) {
+    const volume = mic.sample();
+    const triggered = mic.active && volume > mic.threshold;
+    if (now >= nextMeterUpdate) {
+      nextMeterUpdate = now + 1000 / 30;
+      const level = Math.round(Math.min(1, volume / maxThreshold) * 1000) / 1000;
+      if (meterLevel !== level) {
+        meterLevel = level;
+        meterFillEl.style.transform = `scaleX(${level})`;
+      }
+      if (meterTriggered !== triggered) {
+        meterTriggered = triggered;
+        meterFillEl.classList.toggle('triggered', triggered);
+      }
+    }
+    return triggered;
+  }
 
   function update(now) {
-    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    requestAnimationFrame(update);
+    if (document.hidden) return;
+
+    if (gameState === STATE.PLAYING) report?.frame(now, sfx.enabled);
+    const dt = lastTime === null ? 0 : Math.min(MAX_STEPS * STEP, Math.max(0, (now - lastTime) / 1000));
     lastTime = now;
-
-    const vol = mic.sample();
-    const volPct = Math.min(100, (vol / maxThreshold) * 100);
-    meterFillEl.style.width = volPct.toFixed(1) + '%';
-    const voiceTriggered = mic.active && vol > mic.threshold;
-    meterFillEl.classList.toggle('triggered', voiceTriggered);
-
-    if (gameState === STATE.PLAYING && voiceTriggered && player.isGrounded && player.jumpCooldown <= 0) {
-      jump();
-    }
+    const voiceTriggered = sampleVoice(now);
 
     if (gameState === STATE.TUTORIAL) {
       idleTime += dt;
-      const idleWheelRot = idleTime * 190;
-      const rRad = (idleWheelRot * Math.PI) / 180;
-      const bump = (Math.abs(Math.cos(rRad)) + Math.abs(Math.sin(rRad)) - 1) * 16;
-      const pitch = Math.sin(idleTime * 16) * 2.2;
-
-      wheelRearEl.style.transform = `rotate(${idleWheelRot}deg)`;
-      wheelFrontEl.style.transform = `rotate(${idleWheelRot + 18}deg)`;
-      carRigEl.style.transform = `rotate(${pitch.toFixed(2)}deg)`;
-      carAnchorEl.style.transform = `translate3d(${carX}px, ${groundY - CAR_H - bump}px, 0) scale(${CAR_SCALE})`;
-      roadShadowEl.style.transform = `translate3d(${carX + 6}px, ${groundY - 12}px, 0)`;
+      const angle = idleTime * 190;
+      const radians = angle * Math.PI / 180;
+      const bump = (Math.abs(Math.cos(radians)) + Math.abs(Math.sin(radians)) - 1) * 16;
+      renderKart(0, bump, Math.sin(idleTime * 16) * 2.2, angle, 18);
     }
+    if (gameState !== STATE.PLAYING) return;
+    if (voiceTriggered) jump('voice');
 
-    if (gameState === STATE.PLAYING) {
-      currentSpeed = Math.min(1180, baseSpeed + score * 0.42);
-      score += dt * (currentSpeed / 42);
-      scoreValEl.textContent = Math.floor(score);
-
-      if (player.jumpCooldown > 0) player.jumpCooldown -= dt;
-      if (player.postFlightGrace > 0) player.postFlightGrace -= dt;
-
-      horizonOffset = (horizonOffset - currentSpeed * 0.14 * dt) % 10000;
-      roadLineOffset = (roadLineOffset - currentSpeed * dt) % 186;
-      horizonEl.style.backgroundPosition = `${horizonOffset}px 0`;
-      roadLineEl.style.backgroundPosition = `${roadLineOffset}px 0`;
-
-      speedLines.forEach(sl => {
-        sl.x -= currentSpeed * sl.speedMult * dt;
-        if (sl.x < -sl.w - 60) {
-          sl.x = logicalW + Math.random() * 240;
-        }
-        sl.el.style.transform = `translate3d(${sl.x}px, 0, 0)`;
-        sl.el.style.opacity = player.goldenMode ? '0.85' : '0.55';
-      });
-
-      if (!player.goldenMode) {
-        boosterCheckTimer += dt;
-        if (boosterCheckTimer >= 10.0) {
-          boosterCheckTimer = 0;
-          if (Math.random() < 0.33) {
-            spawnGoldenBooster();
-          }
-        }
-      } else {
-        player.goldenTimer -= dt;
-        if (player.goldenTimer <= 0) {
-          deactivateGoldenMode();
-        } else {
-          goldenSecEl.textContent = player.goldenTimer.toFixed(1);
-          goldenBarEl.style.width = ((player.goldenTimer / 5.0) * 100).toFixed(1) + '%';
-        }
-      }
-
-      if (player.goldenMode) {
-        const targetY = HOVER_HEIGHT + Math.sin(now * 0.008) * 10;
-        player.yOffset += (targetY - player.yOffset) * Math.min(1, dt * 8);
-        player.vy = 0;
-        player.isGrounded = false;
-      } else {
-        if (!player.isGrounded) {
-          player.vy += GRAVITY * dt;
-          player.yOffset += player.vy * dt;
-          if (player.yOffset >= 0) {
-            player.yOffset = 0;
-            player.vy = 0;
-            player.isGrounded = true;
-            sfx.play('clunk');
-          }
-        }
-      }
-
-      let squareBumpY = 0;
-      let chassisPitch = 0;
-
-      if (player.goldenMode) {
-        chassisPitch = Math.sin(now * 0.006) * 1.4 - 2.0;
-      } else {
-        const angularSpeed = (currentSpeed / 53) * (180 / Math.PI) * 0.85;
-        player.wheelAngle += angularSpeed * dt;
-
-        const rearRad = (player.wheelAngle * Math.PI) / 180;
-        const frontRad = ((player.wheelAngle + 22) * Math.PI) / 180;
-
-        const rearLift = (Math.abs(Math.cos(rearRad)) + Math.abs(Math.sin(rearRad)) - 1);
-        const frontLift = (Math.abs(Math.cos(frontRad)) + Math.abs(Math.sin(frontRad)) - 1);
-
-        if (player.isGrounded) {
-          squareBumpY = (rearLift + frontLift) * 15.5;
-          chassisPitch = (rearLift - frontLift) * 11 + Math.sin(rearRad * 2) * 1.8;
-
-          const quad = Math.floor(player.wheelAngle / 90);
-          if (quad !== player.lastClunkQuad) {
-            player.lastClunkQuad = quad;
-            if (Math.random() < 0.35) sfx.play('clunk');
-          }
-        } else {
-          chassisPitch = Math.max(-14, Math.min(14, player.vy * 0.012));
-        }
-
-        wheelRearEl.style.transform = `rotate(${player.wheelAngle.toFixed(1)}deg)`;
-        wheelFrontEl.style.transform = `rotate(${(player.wheelAngle + 22).toFixed(1)}deg)`;
-      }
-
-      carRigEl.style.transform = `rotate(${chassisPitch.toFixed(2)}deg)`;
-      carAnchorEl.style.transform = `translate3d(${carX}px, ${(groundY - CAR_H + player.yOffset - squareBumpY).toFixed(1)}px, 0) scale(${CAR_SCALE})`;
-
-      const heightRatio = Math.max(0.35, 1 + player.yOffset / 340);
-      roadShadowEl.style.transform = `translate3d(${carX + 6}px, ${groundY - 12}px, 0) scale(${heightRatio.toFixed(2)})`;
-      roadShadowEl.style.opacity = (0.9 * heightRatio).toFixed(2);
-      hoverGlowEl.style.transform = `translate3d(${carX - 8}px, ${groundY - 18}px, 0)`;
-
-      spawnTimer -= dt;
-      if (spawnTimer <= 0) {
-        spawnCrutch();
-        const speedRatio = baseSpeed / currentSpeed;
-        spawnTimer = (0.82 + Math.random() * 1.15) * Math.max(0.54, speedRatio);
-      }
-
-      const carLeft = carX + CAR_W * 0.14;
-      const carRight = carX + CAR_W * 0.84;
-      const carTop = groundY - CAR_H * 0.62 + player.yOffset;
-      const carBottom = groundY - 8 + player.yOffset;
-
-      for (let i = obstacles.length - 1; i >= 0; i--) {
-        const o = obstacles[i];
-        o.x -= currentSpeed * dt;
-        o.el.style.transform = `translate3d(${o.x.toFixed(1)}px, ${o.y.toFixed(1)}px, 0) rotate(${o.tilt.toFixed(1)}deg)`;
-
-        if (o.x < -160) {
-          o.el.remove();
-          obstacles.splice(i, 1);
-          continue;
-        }
-
-        if (!player.goldenMode && player.postFlightGrace <= 0) {
-          const obsLeft = o.x + o.w * 0.22;
-          const obsRight = o.x + o.w * 0.78;
-          const obsTop = o.y + o.h * 0.16;
-          const obsBottom = o.y + o.h * 0.94;
-
-          if (carRight > obsLeft && carLeft < obsRight && carBottom > obsTop && carTop < obsBottom) {
-            triggerCrash();
-            break;
-          }
-        }
-      }
-
-      if (boosterItem) {
-        boosterItem.x -= currentSpeed * dt;
-        boosterItem.el.style.transform = `translate3d(${boosterItem.x.toFixed(1)}px, ${boosterItem.y.toFixed(1)}px, 0)`;
-
-        const bLeft = boosterItem.x + 12;
-        const bRight = boosterItem.x + boosterItem.w - 12;
-        const bTop = boosterItem.y + 10;
-        const bBottom = boosterItem.y + boosterItem.h - 10;
-
-        if (carRight > bLeft && carLeft < bRight && carBottom > bTop && carTop < bBottom) {
-          boosterItem.el.remove();
-          boosterItem = null;
-          activateGoldenMode();
-        } else if (boosterItem.x < -160) {
-          boosterItem.el.remove();
-          boosterItem = null;
-        }
-      }
+    accumulator += dt;
+    let crashed = false;
+    for (let step = 0; step < MAX_STEPS && accumulator + 1e-8 >= STEP; step++) {
+      accumulator = Math.max(0, accumulator - STEP);
+      crashed = stepRun();
+      if (crashed) break;
     }
-
-    requestAnimationFrame(update);
+    renderRun(crashed ? 1 : accumulator / STEP);
+    if (crashed) triggerCrash();
   }
 
+  document.addEventListener('visibilitychange', () => { lastTime = null; });
+  new ResizeObserver(resizeStage).observe(gameViewport);
+  resizeStage();
+  tutorialOverlay.showModal();
   requestAnimationFrame(update);
 })();

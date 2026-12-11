@@ -1,35 +1,43 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-performance-build="mobile-v1">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Без костылей! — Игра на квадратных колёсах</title>
-  <link rel="stylesheet" href="assets/game.css">
+  <link rel="stylesheet" href="assets/game.css?v=mobile-v1">
   <script defer src="assets/scripts/gsap.min.js"></script>
-  <script defer src="assets/scripts/game.js"></script>
+  <script defer src="assets/scripts/game.js?v=mobile-v1"></script>
 </head>
 <body>
 <div id="app">
   <div id="game-viewport">
     <div id="road-world" class="world road-world">
       <div id="stage-layer">
-        <div id="horizon" class="horizon"></div>
+        <div id="horizon" class="horizon"><div id="horizon-strip" class="horizon-strip"></div></div>
         <div id="road" class="road"></div>
-        <div id="road-line" class="road-line"></div>
+        <div id="road-line" class="road-line"><div id="road-line-strip" class="road-line-strip"></div></div>
 
         <div id="speed-lines" class="speed-lines" aria-hidden="true"></div>
 
         <div id="road-shadow" class="road-shadow" aria-hidden="true"></div>
         <div id="hover-glow" class="hover-glow" aria-hidden="true"></div>
 
-        <div id="obstacles-layer"></div>
+        <div id="obstacles-layer" aria-hidden="true"></div>
         <div id="booster-layer"></div>
 
         <div id="car-anchor" class="car-anchor">
           <div id="car-rig" class="car-rig hands-on-wheel">
+            <img id="car-body" class="car-body"
+              src="assets/imported/kart-body-495.webp"
+              srcset="assets/imported/kart-body-495.webp 495w, assets/imported/kart-body-990.webp 990w"
+              sizes="(orientation: portrait) 30.4vw, min(20.3vw, 34dvh)" alt="Карт с водителем">
             <div id="driver" class="driver">
-              <img id="driver-normal" class="portrait-art driver-grip" src="assets/imported/driver-at-wheel.png" alt="Водитель">
-              <img id="driver-surprise" class="portrait-art driver-surprise" src="assets/imported/7ff54eee-d149-4ffc-8005-ac589763336c.png" alt="Шок">
+              <img id="driver-normal" class="portrait-art driver-grip" src="assets/imported/driver-at-wheel.png"
+                srcset="assets/imported/driver-at-wheel-396.webp 396w, assets/imported/driver-at-wheel.png 1155w"
+                sizes="(orientation: portrait) 15.3vw, min(10.2vw, 17.1dvh)" alt="Водитель">
+              <img id="driver-surprise" class="portrait-art driver-surprise" src="assets/imported/7ff54eee-d149-4ffc-8005-ac589763336c.png"
+                srcset="assets/imported/driver-surprise-294.webp 294w, assets/imported/7ff54eee-d149-4ffc-8005-ac589763336c.png 392w"
+                sizes="(orientation: portrait) 14.7vw, min(9.8vw, 16.4dvh)" alt="Шок">
             </div>
 
             <svg class="delorean-kit" viewBox="0 0 660 600" fill="none">
@@ -40,8 +48,12 @@
               <path d="M515 390 L515 405 M503 414 L515 405 M527 414 L515 405" stroke="#e0f2fe" stroke-width="5" stroke-linecap="round"/>
             </svg>
 
-            <img id="chassis" class="chassis" src="assets/imported/b0c851bc-142e-45e3-a461-95e982ce38c4.png" alt="Карт">
-            <img id="chassis-front" class="chassis-front" src="assets/imported/b0c851bc-142e-45e3-a461-95e982ce38c4.png" alt="">
+            <img id="chassis" class="chassis" src="assets/imported/b0c851bc-142e-45e3-a461-95e982ce38c4.png"
+              srcset="assets/imported/chassis-495.webp 495w, assets/imported/b0c851bc-142e-45e3-a461-95e982ce38c4.png 577w"
+              sizes="(orientation: portrait) 30.4vw, min(20.3vw, 34dvh)" alt="Карт">
+            <img id="chassis-front" class="chassis-front" src="assets/imported/b0c851bc-142e-45e3-a461-95e982ce38c4.png"
+              srcset="assets/imported/chassis-495.webp 495w, assets/imported/b0c851bc-142e-45e3-a461-95e982ce38c4.png 577w"
+              sizes="(orientation: portrait) 30.4vw, min(20.3vw, 34dvh)" alt="">
 
             <i id="wheel-rear" class="wheel rear"></i>
             <i id="wheel-front" class="wheel front"></i>
@@ -55,7 +67,9 @@
               <div class="hover-wheel-disc"></div>
             </div>
 
-            <img id="engine-panel" class="engine-panel" src="assets/imported/b0c851bc-142e-45e3-a461-95e982ce38c4.png" alt="">
+            <img id="engine-panel" class="engine-panel" src="assets/imported/b0c851bc-142e-45e3-a461-95e982ce38c4.png"
+              srcset="assets/imported/chassis-495.webp 495w, assets/imported/b0c851bc-142e-45e3-a461-95e982ce38c4.png 577w"
+              sizes="(orientation: portrait) 30.4vw, min(20.3vw, 34dvh)" alt="">
             <i class="engine-sputter" aria-hidden="true"></i>
             <i class="engine-sputter" aria-hidden="true"></i>
             <i class="engine-sputter" aria-hidden="true"></i>
@@ -137,11 +151,11 @@
       <div class="preview-track">
         <div class="preview-kart">
           <div class="car-rig preview-rig hands-on-wheel">
-            <img class="chassis" src="assets/imported/b0c851bc-142e-45e3-a461-95e982ce38c4.png" alt="">
+            <img class="chassis" src="assets/imported/chassis-495.webp" alt="">
             <div class="driver">
-              <img class="portrait-art driver-grip" src="assets/imported/driver-at-wheel.png" alt="">
+              <img class="portrait-art driver-grip" src="assets/imported/driver-at-wheel-396.webp" alt="">
             </div>
-            <img class="chassis-front" src="assets/imported/b0c851bc-142e-45e3-a461-95e982ce38c4.png" alt="">
+            <img class="chassis-front" src="assets/imported/chassis-495.webp" alt="">
             <i class="wheel rear"></i>
             <i class="wheel front"></i>
           </div>
@@ -205,7 +219,9 @@
     </header>
 
     <section class="contacts" aria-labelledby="contacts-title">
-      <img id="engineer-photo" class="engineer-photo" src="assets/imported/engineer.png" alt="Макс в мастерской">
+      <img id="engineer-photo" class="engineer-photo" data-src="assets/imported/engineer.png"
+        data-srcset="assets/imported/engineer-510.webp 510w, assets/imported/engineer.png 1086w"
+        sizes="(max-width: 520px) 62px, 165px" alt="Макс в мастерской">
       <div class="contacts-heading">
         <h3 id="contacts-title">Напиши Максу</h3>
         <p>Нужно что-то создать? Без костылей дела идут лучше.</p>
