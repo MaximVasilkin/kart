@@ -211,7 +211,6 @@
     }
   };
 
-  const defaultThreshold = 0.08;
   const minThreshold = 0.01;
   const maxThreshold = 0.35;
   const thresholdRange = maxThreshold - minThreshold;
@@ -246,7 +245,7 @@
     stream: null,
     dataArray: null,
     volume: 0,
-    threshold: Math.min(maxThreshold, Math.max(minThreshold, readNumber('sqw_mic_threshold', defaultThreshold))),
+    threshold: Math.min(maxThreshold, Math.max(minThreshold, readNumber('sqw_mic_threshold', minThreshold))),
     async toggle() {
       if (this.pending) return;
       if (this.active) {
